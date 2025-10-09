@@ -1,0 +1,76 @@
+# database.yaml
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "Wordpress database management."
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Description: "Name of the Network CloudFormation stack to import VPC resources from."
+
+Resources:
+  WordPressDBSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: "Credentials for the WordPress RDS database"
+      GenerateSecretString:
+        SecretStringTemplate: '{"username": "wpadmin", "dbname": "wordpressdb"}'
+        GenerateStringKey: "password"
+        PasswordLength: 16
+        ExcludeCharacters: '"@/\ '
+        ExcludePunctuation: true
+
+  RDSSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "Security group for RDS. Ingress is managed by consuming stacks."
+      VpcId: 
+        Fn::ImportValue: !Sub "${NetworkStackName}-VpcId"
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-RDSSG"
+
+  RDSDBSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: "DB Subnet group for RDS instances"
+      SubnetIds: !Split [",", Fn::ImportValue: !Sub "${NetworkStackName}-PrivateSubnetIds"]
+
+  WordPressDB:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBName: !Join ["", ["{{resolve:secretsmanager:", !Ref WordPressDBSecret, ":SecretString:dbname}}"]]
+      MasterUsername: !Join ["", ["{{resolve:secretsmanager:", !Ref WordPressDBSecret, ":SecretString:username}}"]]
+      MasterUserPassword: !Join ["", ["{{resolve:secretsmanager:", !Ref WordPressDBSecret, ":SecretString:password}}"]]
+      Engine: mysql
+      EngineVersion: "8.0"
+      DBInstanceClass: db.t3.micro
+      AllocatedStorage: "20"
+      MultiAZ: true
+      DBSubnetGroupName: !Ref RDSDBSubnetGroup
+      VPCSecurityGroups:
+        - !Ref RDSSecurityGroup
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+      DeletionProtection: false
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-WordPressDB"
+
+Outputs:
+  RDSSecurityGroupId:
+    Description: "The ID of the RDS Security Group."
+    Value: !Ref RDSSecurityGroup
+    Export:
+      Name: !Sub "${AWS::StackName}-RDSSecurityGroupId"
+
+  RDSDBEndpointAddress:
+    Description: "The connection endpoint for the RDS database."
+    Value: !GetAtt WordPressDB.Endpoint.Address
+    Export:
+      Name: !Sub "${AWS::StackName}-RDSDBEndpointAddress"
+
+  WordPressDBSecretARN:
+    Description: "The ARN of the WordPress database credentials secret."
+    Value: !Ref WordPressDBSecret
+    Export:
+      Name: !Sub "${AWS::StackName}-WordPressDBSecretARN"
